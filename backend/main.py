@@ -100,7 +100,7 @@ _SIMULATE_POOL = [
 @app.get("/api/signals")
 def get_signals(
     urgency: Optional[str] = None,
-    status: Optional[str] = "unacknowledged",
+    status: Optional[str] = None,
     limit: int = 50,
 ):
     db = get_db()
