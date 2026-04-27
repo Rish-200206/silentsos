@@ -13,6 +13,9 @@ backend/.env
 .DS_Store
 **/.DS_Store
 
+# Claude Code session data (contains API keys in allowed-commands history)
+.claude/
+
 # Editor
 .vscode/
 .idea/
