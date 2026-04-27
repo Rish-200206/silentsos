@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>SilentSOS — Responder Dashboard</title>
+  <!-- Leaflet.js (free, no API key needed) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <!-- Leaflet.heat heatmap plugin -->
+  <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --red:    #E24B4A; --red-bg:   #FCEBEB;
+      --amber:  #BA7517; --amber-bg: #FAEEDA;
+      --green:  #1D9E75; --green-bg: #E1F5EE;
+      --blue:   #185FA5; --blue-bg:  #E6F1FB;
+      --gray:   #5F5E5A; --gray-bg:  #F1EFE8;
+      --text:   #2C2C2A; --muted: #73726c;
+      --border: rgba(0,0,0,0.1);
+      --bg:     #f8f7f4;
+    }
+    body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; }
+
+    /* ── Header ── */
+    header { background: #fff; border-bottom: 1px solid var(--border); padding: 0 24px; height: 56px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; }
+    .logo { font-size: 18px; font-weight: 600; letter-spacing: -0.3px; display: flex; align-items: center; gap: 10px; }
+    .logo-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--red); animation: pulse 1.5s ease-in-out infinite; }
+    @keyframes pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.5;transform:scale(1.3)} }
+    .stat-pills { display: flex; gap: 12px; }
+    .stat-pill { font-size: 12px; font-weight: 500; padding: 5px 14px; border-radius: 20px; }
+    .stat-pill.crit  { background: var(--red-bg);   color: var(--red);   }
+    .stat-pill.total { background: var(--blue-bg);  color: var(--blue);  }
+    .stat-pill.ok    { background: var(--green-bg); color: var(--green); }
+    .sim-btn { font-size: 13px; font-weight: 600; padding: 8px 18px; border-radius: 8px; border: none; cursor: pointer; background: var(--red); color: #fff; display: flex; align-items: center; gap: 7px; transition: opacity .15s, transform .1s; }
+    .sim-btn:hover  { opacity: .88; }
+    .sim-btn:active { transform: scale(.97); }
+    .sim-btn:disabled { opacity: .5; cursor: not-allowed; }
+    .sim-toast { position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%) translateY(80px); background: #1a1a18; color: #fff; font-size: 13px; padding: 12px 22px; border-radius: 10px; box-shadow: 0 4px 20px rgba(0,0,0,.25); transition: transform .3s ease; z-index: 9999; white-space: nowrap; }
+    .sim-toast.show { transform: translateX(-50%) translateY(0); }
+
+    /* ── Layout ── */
+    .body { display: flex; flex: 1; overflow: hidden; }
+    .map-wrap { position: relative; flex: 1; display: flex; flex-direction: column; }
+    #map  { flex: 1; min-height: 0; }
+    .sidebar { width: 380px; flex-shrink: 0; background: #fff; border-left: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; }
+
+    /* ── Sidebar header ── */
+    .sidebar-head { padding: 16px 20px 12px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+    .sidebar-head h2 { font-size: 14px; font-weight: 600; margin-bottom: 10px; }
+    .filter-row { display: flex; gap: 6px; flex-wrap: wrap; }
+    .filter-btn { font-size: 12px; padding: 4px 12px; border-radius: 20px; border: 1px solid var(--border); background: transparent; cursor: pointer; color: var(--muted); transition: all .15s; }
+    .filter-btn.active { background: var(--text); color: #fff; border-color: var(--text); }
+
+    /* ── Signal list ── */
+    .signal-list { flex: 1; overflow-y: auto; padding: 8px 0; }
+    .signal-card { padding: 14px 20px; border-bottom: 1px solid var(--border); cursor: pointer; transition: background .1s; }
+    .signal-card:hover { background: var(--bg); }
+    .signal-card.selected { background: var(--blue-bg); border-left: 3px solid var(--blue); }
+    .card-top { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 6px; }
+    .urgency-badge { font-size: 10px; font-weight: 600; padding: 2px 8px; border-radius: 10px; text-transform: uppercase; letter-spacing: .05em; }
+    .u-critical { background: var(--red-bg);   color: var(--red);   }
+    .u-high     { background: var(--amber-bg); color: var(--amber); }
+    .u-medium   { background: var(--blue-bg);  color: var(--blue);  }
+    .u-low      { background: var(--gray-bg);  color: var(--gray);  }
+    .card-time { font-size: 11px; color: var(--muted); }
+    .card-summary { font-size: 13px; line-height: 1.4; color: var(--text); margin-bottom: 6px; }
+    .card-meta { display: flex; gap: 10px; font-size: 11px; color: var(--muted); }
+    .card-lang { background: var(--gray-bg); padding: 1px 6px; border-radius: 4px; }
+
+    /* ── Detail panel ── */
+    .detail-panel { border-top: 1px solid var(--border); padding: 16px 20px; flex-shrink: 0; max-height: 280px; overflow-y: auto; display: none; }
+    .detail-panel.open { display: block; }
+    .detail-title { font-size: 13px; font-weight: 600; margin-bottom: 10px; }
+    .original-text { font-size: 12px; background: var(--bg); border-radius: 8px; padding: 10px 12px; line-height: 1.6; margin-bottom: 12px; border-left: 2px solid var(--border); }
+    .detail-row { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    .detail-row strong { color: var(--text); }
+    .action-row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+    .action-btn { font-size: 12px; padding: 7px 16px; border-radius: 8px; border: none; cursor: pointer; font-weight: 500; transition: opacity .15s; }
+    .action-btn:hover { opacity: .85; }
+    .btn-dispatch { background: var(--text);    color: #fff; }
+    .btn-resolve  { background: var(--green);   color: #fff; }
+    .btn-false    { background: var(--gray-bg);  color: var(--gray); }
+    .no-signals   { padding: 40px 20px; text-align: center; color: var(--muted); font-size: 13px; }
+
+    /* ── Legend ── */
+    .map-legend { position: absolute; bottom: 32px; left: 20px; background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; font-size: 12px; z-index: 1000; box-shadow: 0 2px 8px rgba(0,0,0,.08); }
+    .legend-row { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; }
+    .legend-row:last-child { margin-bottom: 0; }
+    .legend-dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <div class="logo-dot"></div>
+    SilentSOS
+    <span style="font-size:12px;font-weight:400;color:var(--muted);margin-left:4px;">Disaster victim detection</span>
+  </div>
+  <div style="display:flex;align-items:center;gap:16px;">
+    <div class="stat-pills">
+      <div class="stat-pill crit"  id="stat-critical">0 critical</div>
+      <div class="stat-pill total" id="stat-total">0 signals</div>
+      <div class="stat-pill ok"    id="stat-resolved">0 resolved</div>
+    </div>
+    <button class="sim-btn" id="sim-btn" onclick="simulateAlert()">
+      <span id="sim-btn-icon">⚡</span> Simulate Alert
+    </button>
+  </div>
+</header>
+<div class="sim-toast" id="sim-toast"></div>
+
+<div class="body">
+  <div class="map-wrap">
+    <div id="map"></div>
+    <div class="map-legend">
+      <div class="legend-row"><div class="legend-dot" style="background:#E24B4A;"></div>Critical</div>
+      <div class="legend-row"><div class="legend-dot" style="background:#EF9F27;"></div>High</div>
+      <div class="legend-row"><div class="legend-dot" style="background:#378ADD;"></div>Medium</div>
+      <div class="legend-row"><div class="legend-dot" style="background:#888780;"></div>Low</div>
+    </div>
+  </div>
+
+  <div class="sidebar">
+    <div class="sidebar-head">
+      <h2>Live distress signals</h2>
+      <div class="filter-row">
+        <button class="filter-btn active" onclick="setFilter('all',this)">All</button>
+        <button class="filter-btn" onclick="setFilter('critical',this)">Critical</button>
+        <button class="filter-btn" onclick="setFilter('high',this)">High</button>
+        <button class="filter-btn" onclick="setFilter('medium',this)">Medium</button>
+        <button class="filter-btn" onclick="setFilter('unacknowledged',this)">Unacked</button>
+      </div>
+    </div>
+    <div class="signal-list" id="signal-list">
+      <div class="no-signals">Loading signals…</div>
+    </div>
+    <div class="detail-panel" id="detail-panel"></div>
+  </div>
+</div>
+
+<script>
+// ─── Config ───────────────────────────────────────────────────────────────────
+const API_BASE     = "http://localhost:8000/api";
+const RESPONDER_ID = "responder_" + Math.random().toString(36).slice(2, 7);
+
+// ─── State ────────────────────────────────────────────────────────────────────
+let signals      = [];
+let activeFilter = "all";
+let selectedId   = null;
+let map, heatLayer, markers = {};
+
+// ─── Urgency config ───────────────────────────────────────────────────────────
+const URGENCY = {
+  critical: { color: "#E24B4A", weight: 1.0, radius: 12 },
+  high:     { color: "#EF9F27", weight: 0.7, radius: 9  },
+  medium:   { color: "#378ADD", weight: 0.4, radius: 7  },
+  low:      { color: "#888780", weight: 0.2, radius: 6  },
+};
+
+// ─── Leaflet map init (no API key needed) ─────────────────────────────────────
+function initMap() {
+  map = L.map("map", { zoomControl: true }).setView([20.5937, 78.9629], 5);
+
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    maxZoom: 18,
+  }).addTo(map);
+
+  heatLayer = L.heatLayer([], {
+    radius: 35, blur: 25, maxZoom: 10,
+    gradient: { 0.2: "#3388ff", 0.5: "#fbbf24", 0.8: "#ef4444", 1.0: "#991b1b" },
+  }).addTo(map);
+
+  loadSignals();
+  setInterval(loadSignals, 30000);
+}
+
+// ─── Data loading ─────────────────────────────────────────────────────────────
+async function loadSignals() {
+  try {
+    const [sigRes, heatRes, statRes] = await Promise.all([
+      fetch(`${API_BASE}/signals?limit=100`),
+      fetch(`${API_BASE}/signals/heatmap`),
+      fetch(`${API_BASE}/stats`),
+    ]);
+    const sigData  = await sigRes.json();
+    const heatData = await heatRes.json();
+    const statData = await statRes.json();
+
+    signals = sigData.signals;
+    updateStats(statData);
+    updateHeatmap(heatData.points);
+    updateMarkers(heatData.points);
+    renderList();
+  } catch (e) {
+    console.error("Load error:", e);
+    renderDemoData();
+  }
+}
+
+function updateStats(stats) {
+  document.getElementById("stat-critical").textContent = `${stats.critical} critical`;
+  document.getElementById("stat-total").textContent    = `${stats.total} signals`;
+  document.getElementById("stat-resolved").textContent = `${stats.resolved} resolved`;
+}
+
+function updateHeatmap(points) {
+  const data = points.map(p => [p.lat, p.lng, p.weight]);
+  heatLayer.setLatLngs(data);
+}
+
+function updateMarkers(points) {
+  Object.values(markers).forEach(m => map.removeLayer(m));
+  markers = {};
+
+  points.forEach(p => {
+    const cfg = URGENCY[p.urgency] || URGENCY.low;
+    const marker = L.circleMarker([p.lat, p.lng], {
+      radius:      cfg.radius,
+      fillColor:   cfg.color,
+      fillOpacity: 0.88,
+      color:       "#fff",
+      weight:      2,
+    }).addTo(map);
+
+    marker.bindPopup(`
+      <strong>${p.urgency?.toUpperCase()}</strong><br/>
+      ${p.summary}<br/>
+      <small style="color:#888">${p.id}</small>
+    `);
+    marker.on("click", () => selectSignal(p.id));
+    markers[p.id] = marker;
+  });
+}
+
+// ─── List rendering ───────────────────────────────────────────────────────────
+function setFilter(f, btn) {
+  activeFilter = f;
+  document.querySelectorAll(".filter-btn").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  renderList();
+}
+
+function renderList() {
+  const filtered = signals.filter(s => {
+    if (activeFilter === "all")           return true;
+    if (activeFilter === "unacknowledged") return s.status === "unacknowledged";
+    return s.urgency === activeFilter;
+  });
+
+  const list = document.getElementById("signal-list");
+  if (filtered.length === 0) {
+    list.innerHTML = `<div class="no-signals">No signals matching this filter</div>`;
+    return;
+  }
+
+  list.innerHTML = filtered.map(s => `
+    <div class="signal-card${s.id === selectedId ? " selected" : ""}"
+         onclick="selectSignal('${s.id}')">
+      <div class="card-top">
+        <span class="urgency-badge u-${s.urgency}">${s.urgency}</span>
+        <span class="card-time">${formatTime(s.timestamp)}</span>
+      </div>
+      <div class="card-summary">${s.summary_en}</div>
+      <div class="card-meta">
+        <span class="card-lang">${s.language || "?"}</span>
+        <span>${s.distress_type || ""}</span>
+        ${s.locations_raw?.length ? `<span>📍 ${s.locations_raw.slice(0,2).join(", ")}</span>` : ""}
+        <span style="margin-left:auto;color:${s.status === 'unacknowledged' ? 'var(--red)' : 'var(--green)'}">
+          ${s.status}
+        </span>
+      </div>
+    </div>
+  `).join("");
+}
+
+function selectSignal(id) {
+  selectedId = id;
+  const s = signals.find(x => x.id === id);
+  if (!s) return;
+  renderList();
+  showDetail(s);
+
+  // Pan Leaflet map to signal
+  if (s.lat && s.lng) {
+    map.flyTo([s.lat, s.lng], 12, { duration: 1 });
+  }
+}
+
+function showDetail(s) {
+  const panel = document.getElementById("detail-panel");
+  panel.className = "detail-panel open";
+  panel.innerHTML = `
+    <div class="detail-title">Signal detail</div>
+    <div class="original-text">${s.original_text}</div>
+    <div class="detail-row"><strong>Confidence:</strong> ${Math.round(s.confidence * 100)}%</div>
+    <div class="detail-row"><strong>Type:</strong> ${s.distress_type}</div>
+    <div class="detail-row"><strong>Language:</strong> ${s.language}</div>
+    ${s.locations_raw?.length ? `<div class="detail-row"><strong>Locations:</strong> ${s.locations_raw.join(", ")}</div>` : ""}
+    ${s.lat ? `<div class="detail-row"><strong>Coordinates:</strong> ${s.lat.toFixed(4)}, ${s.lng.toFixed(4)}</div>` : "<div class='detail-row' style='color:var(--amber)'>No coordinates extracted</div>"}
+    <div class="action-row">
+      <button class="action-btn btn-dispatch" onclick="updateStatus('${s.id}','dispatched')">Dispatch team</button>
+      <button class="action-btn btn-resolve"  onclick="updateStatus('${s.id}','resolved')">Mark resolved</button>
+      <button class="action-btn btn-false"    onclick="updateStatus('${s.id}','false_alarm')">False alarm</button>
+    </div>
+  `;
+}
+
+async function updateStatus(id, status) {
+  try {
+    await fetch(`${API_BASE}/signals/${id}/status`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status, responder_id: RESPONDER_ID }),
+    });
+    loadSignals();
+  } catch (e) {
+    alert("Update failed — API unreachable");
+  }
+}
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+function formatTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
+}
+
+function renderDemoData() {
+  // Demo mode — shows sample data when API is not running
+  signals = [
+    { id:"demo1", urgency:"critical", confidence:0.97, distress_type:"flood",
+      language:"hi", locations_raw:["Dharavi","Mumbai"], lat:19.04, lng:72.85,
+      summary_en:"Person trapped in Dharavi with 3 children, floodwater rising to 2nd floor",
+      original_text:"बाढ़ आ गई है! हम Dharavi में फंसे हैं, 3 बच्चे हैं। मदद करो!",
+      status:"unacknowledged", timestamp: new Date().toISOString() },
+    { id:"demo2", urgency:"high", confidence:0.82, distress_type:"flood",
+      language:"ta", locations_raw:["Anna Nagar","Chennai"], lat:13.10, lng:80.21,
+      summary_en:"Floodwater entered Anna Nagar, person requesting rescue",
+      original_text:"Anna nagar la flood water vandhuruchu innum ethavathu panna mudiyuma",
+      status:"unacknowledged", timestamp: new Date().toISOString() },
+    { id:"demo3", urgency:"high", confidence:0.76, distress_type:"earthquake",
+      language:"mr", locations_raw:["Satara"], lat:17.68, lng:74.00,
+      summary_en:"Building collapsed in Satara, people trapped inside",
+      original_text:"साताऱ्यात इमारत कोसळली, आत लोक अडकलेत, मदत पाठवा!",
+      status:"acknowledged", timestamp: new Date().toISOString() },
+  ];
+  document.getElementById("stat-critical").textContent = "1 critical";
+  document.getElementById("stat-total").textContent    = "3 signals (demo)";
+  document.getElementById("stat-resolved").textContent = "0 resolved";
+  renderList();
+}
+// ─── Simulate Alert ───────────────────────────────────────────────────────────
+async function simulateAlert() {
+  const btn  = document.getElementById("sim-btn");
+  const icon = document.getElementById("sim-btn-icon");
+  btn.disabled = true;
+  icon.textContent = "⏳";
+
+  try {
+    const res  = await fetch(`${API_BASE}/simulate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const data = await res.json();
+
+    showToast(`${data.urgency?.toUpperCase()} signal injected — ${data.summary?.slice(0, 70)}…`);
+    await loadSignals();
+
+    // Fly to the new signal on the map
+    if (data.lat && data.lng) {
+      map.flyTo([data.lat, data.lng], 13, { duration: 1.2 });
+      setTimeout(() => {
+        const m = markers[data.signal_id];
+        if (m) m.openPopup();
+      }, 1400);
+    }
+  } catch (e) {
+    showToast("Could not reach API — is the server running?");
+  } finally {
+    btn.disabled = false;
+    icon.textContent = "⚡";
+  }
+}
+
+function showToast(msg) {
+  const t = document.getElementById("sim-toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  setTimeout(() => t.classList.remove("show"), 4000);
+}
+
+// ─── Boot ─────────────────────────────────────────────────────────────────────
+document.addEventListener("DOMContentLoaded", initMap);
+</script>
+</body>
+</html>
